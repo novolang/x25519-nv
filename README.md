@@ -126,7 +126,7 @@ low-order points, which the zero check covers.
 
 `scalar_mult` and `diffie_hellman` being two functions.
 
-```novo
+```novo norun:fragment
 pub fn scalar_mult(k: X25519SecretKey, peer: X25519PublicKey) -> [u8] []
 pub fn diffie_hellman(k: X25519SecretKey, peer: X25519PublicKey) -> Result<[u8], X25519Error> []
 ```

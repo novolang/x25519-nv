@@ -1,0 +1,7 @@
+# Build outputs.
+_novo/
+*.elf
+*.bin
+
+# The generated API page; `novo doc` writes it and the registry gets its own copy.
+APIDOC.md
