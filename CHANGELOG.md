@@ -5,6 +5,31 @@ All notable changes to x25519-nv are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.1.0 — 2026-10-29
+
+Bodies for the whole interface. No signature changed.
+`stability = "experimental"` and the toolchain floor is
+`novo >= 0.22.0`.
+
+### Added
+
+- `x25519`: `secret_key_from_bytes` (clamps), `secret_key_bytes`,
+  `public_key_from_bytes`, `public_key_bytes`, `public_key_of`,
+  `key_pair_from_random`, `scalar_mult`, `scalar_mult_base`,
+  `diffie_hellman` (refuses an all-zero secret), `is_low_order` and
+  `X25519Error.message`, after RFC 7748 sections 5 and 6.1. The ladder
+  is the 255-step Montgomery ladder over `fe25519`'s constant-time swap.
+- `tests/x25519_reference_tests.nv` and `tests/x25519_rules_tests.nv`;
+  the generator and its two oracles (OpenSSL and an integer ladder) are
+  in `tests/generate/`.
+
+### Changed
+
+- The embedded probe is removed: byte lists are outside the embedded
+  tier.
+- The dependency on ed25519-nv is a path while ed25519-nv 0.1.0 is not
+  on the registry; it becomes `ed25519-nv = "^0.1"` at publish.
+
 ## 0.0.1 — 2026-09-10
 
 The **interface**: every signature and every effect row, and no bodies.

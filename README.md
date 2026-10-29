@@ -1,11 +1,5 @@
 # x25519-nv
 
-**Status: NOT IMPLEMENTED — interface only.**
-
-Every public function below is published with its signature and its
-effect row, and every body is `todo()`.  Installing this package works;
-calling it panics with `not implemented`.
-
 ## What this is
 
 X25519 — the Diffie-Hellman of RFC 7748 — over Curve25519: a key pair
@@ -24,14 +18,10 @@ it for the field arithmetic the two schemes share.
 ```bash
 novo pkg add x25519-nv        # into your novo.toml
 novo pkg build                # type- and effect-check the package
-novo test tests --isolate     # RFC 7748 §5.2 and §6.1, red until the bodies land
+novo test tests --isolate     # one verdict per test
 ```
 
-`novo test` is red today and that is the point of the release: every
-assertion below the constants fails with `not implemented:
-x25519-nv.x25519.<fn>`.  They turn green one at a time as bodies land.
-
-## The one example that will work
+## Example
 
 ```novo
 use std.list
@@ -65,15 +55,9 @@ needs entropy, and entropy is a `[rand]` effect that belongs to the
 host; so `key_pair_from_random` takes the bytes as an argument and this
 package's whole surface stays `[]`.
 
-`tests/embedded_probe.nv` is that claim as a program.  **It does not
-build today**, for the two open toolchain defects ed25519-nv's probe
-records as well: `Result<T, E>` cannot be spelled at `@tier(embedded)`,
-because the `Error` trait is not in the prelude there; and a `[u8]`
-cannot be *read* at that tier, because `list.get` is not on the
-embedded surface while `list.len`, `list.is_empty`,
-`list.with_capacity` and `list.try_push` are.  The signatures keep both
-rather than retreating from either — a package whose refusals carry no
-reason would be routing around the defect instead of recording it.
+The public functions take and return byte lists, which the embedded tier
+does not admit, so the registry lists no embedded tier for `x25519`.  The
+ladder itself allocates only the 32-byte result.
 
 ## The two rules
 
@@ -172,44 +156,33 @@ set of vectors over it, not two that differ.
 
 **The cost, named.**  Depending on ed25519-nv means depending on its
 closure, and that includes crypto-nv for the SHA-512 that Ed25519 needs
-and X25519 does not use at all.  Whether that survives dead-code
-elimination is a measurement for the implementation lane; if it does
-not, the answer is a `curve25519-nv` holding the field alone with both
-schemes above it — a grid change, and not something this release should
-pre-empt.
+and X25519 does not use. If that ever matters, the answer is a
+`curve25519-nv` holding the field alone with both schemes above it.
 
-## The reference implementation
+## How it is checked
 
-RFC 7748 § 5, whose pseudocode is the ladder verbatim, with
-`x25519-dalek` and `libsodium` as second and third opinions.
+Two independent oracles agree on every expected value before it is
+written down: OpenSSL's X25519 (through the Python `cryptography`
+package), and a transcription of RFC 7748 section 5's ladder over Python
+integers. The generator `tests/generate/gen_x25519.py` refuses to write a
+row on which the two differ; OpenSSL refuses to return an all-zero
+result, so those rows are checked against the integer ladder alone.
 
-**The test vectors are RFC 7748 § 5.2 and § 6.1**, in
-`tests/x25519_vectors_tests.nv` now rather than later — the two raw
-scalar multiplications, and the whole two-party exchange with both
-sides computing the same secret from different halves.  Every expected
-value was recomputed before it was written down: the exchange against a
-reference X25519, the scalar multiplications against the ladder as § 5
-writes it.
+- `tests/x25519_reference_tests.nv` holds 42 products `k * u` (RFC 7748
+  section 5.2's two vectors, 30 random pairs, and ten `u` values at the
+  edges of the encoding: 0, 1, 2, 9, `p - 1`, `p`, `p + 1` and three
+  with bit 255 set), the seven low-order encodings against a random
+  scalar, and 20 public keys `k * 9`.
+- `tests/x25519_rules_tests.nv` holds the clamping, the refusals with
+  both numbers, the copies, and RFC 7748 section 6.1's whole two-party
+  exchange.
 
-`tests/x25519_rules_tests.nv` carries the seven low-order encodings
-that yield an all-zero secret against § 6.1's own Alice scalar — 0, 1,
-the two points of order 8, and the non-canonical spellings `p − 1`, `p`
-and `p + 1` — each one run through the ladder before it was written
-down.
+Coverage of `src/` is measured by `novo publish --dry-run`; see the
+CHANGELOG for the number.
 
 ## Status
 
-| item | implemented |
-| --- | --- |
-| `x25519.X25519_SECRET_KEY_BYTES`, `.X25519_PUBLIC_KEY_BYTES`, `.X25519_SHARED_SECRET_BYTES` | yes — they are constants |
-| `x25519.X25519SecretKey`, `.X25519PublicKey`, `.X25519KeyPair`, `.X25519Error` | declared |
-| `x25519.secret_key_from_bytes`, `.secret_key_bytes` | no |
-| `x25519.public_key_from_bytes`, `.public_key_bytes`, `.public_key_of` | no |
-| `x25519.key_pair_from_random` | no |
-| `x25519.scalar_mult`, `.scalar_mult_base` | no |
-| `x25519.diffie_hellman`, `.is_low_order` | no |
-| `x25519.X25519Error.message` | no |
-| the embedded probe | **does not build — two open toolchain defects, above** |
+Implemented, `experimental`. Every function in the interface has a body.
 
 ## Licence
 

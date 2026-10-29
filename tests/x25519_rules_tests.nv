@@ -1,0 +1,168 @@
+// x25519_rules_tests.nv — the two rules the package states aloud, the
+// refusals, and RFC 7748 section 6.1's whole exchange.
+//
+// The section 6.1 values are the RFC's own; the generator in
+// `generate/gen_x25519.py` recomputes them against OpenSSL before it
+// writes the reference tables.
+//
+// Run with `--isolate` for one verdict per `@test`.
+
+use std.test
+use std.list
+use x25519
+
+fn nibble(c: Int) -> Int
+    if c >= 48 and c <= 57
+        c - 48
+    else if c >= 97 and c <= 102
+        c - 97 + 10
+    else
+        0
+
+fn hx(s: Str) -> [u8]
+    var out: [u8] = []
+    for i in 0..str.len(s) / 2
+        let hi = nibble(str.byte_at_or(s, i * 2, 0))
+        let lo = nibble(str.byte_at_or(s, i * 2 + 1, 0))
+        out = list.append(out, [(hi * 16 + lo) as u8])
+    out
+
+fn digit(v: Int) -> Str
+    if v < 10
+        str.from_int(v)
+    else
+        list.get(["a", "b", "c", "d", "e", "f"], v - 10)
+
+fn hex_of(b: [u8]) -> Str
+    var out = ""
+    for x in b
+        let v = x as Int
+        out = out + digit(v / 16) + digit(v % 16)
+    out
+
+fn filled(n: Int, v: Int) -> [u8]
+    var out: [u8] = []
+    for _i in 0..n
+        list.push(out, v as u8)
+    out
+
+fn secret(h: Str) -> X25519SecretKey
+    match x25519.secret_key_from_bytes(hx(h))
+        Ok(k)  => k
+        Err(_) => core.panic.panic("a 32-byte scalar was refused")
+
+fn public(h: Str) -> X25519PublicKey
+    match x25519.public_key_from_bytes(hx(h))
+        Ok(k)  => k
+        Err(_) => core.panic.panic("a 32-byte u was refused")
+
+@test
+fn test_clamping_happens_in_the_constructor() [io]
+    test.case("all-ones clears the low three bits and bit 255, keeps bit 254")
+    let k = secret("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+    let b = x25519.secret_key_bytes(k)
+    test.assert_eq(b[0] as Int, 248)
+    test.assert_eq(b[31] as Int, 127)
+    test.assert_eq(b[15] as Int, 255)
+
+    test.case("all-zero sets bit 254, nothing else")
+    let z = x25519.secret_key_bytes(secret("0000000000000000000000000000000000000000000000000000000000000000"))
+    test.assert_eq(z[31] as Int, 64)
+    test.assert_eq(z[0] as Int, 0)
+
+    test.case("clamping twice changes nothing")
+    let again = x25519.secret_key_bytes(secret(hex_of(b)))
+    test.assert_eq_str(hex_of(again), hex_of(b))
+
+@test
+fn test_widths_are_refused_with_both_numbers() [io]
+    test.case("a short secret")
+    match x25519.secret_key_from_bytes(filled(31, 1))
+        Ok(_)  => test.fail("31 bytes is not a scalar")
+        Err(e) =>
+            match e
+                X25519SecretKeyLengthWrong(got, want) =>
+                    test.assert_eq(got, 31)
+                    test.assert_eq(want, 32)
+                _                                     => test.fail("wrong refusal")
+            test.assert_eq_str(e.message(), "x25519: a secret key is 32 bytes, got 31")
+
+    test.case("a long public key")
+    match x25519.public_key_from_bytes(filled(33, 1))
+        Ok(_)  => test.fail("33 bytes is not a u")
+        Err(e) =>
+            match e
+                X25519PublicKeyLengthWrong(got, want) =>
+                    test.assert_eq(got, 33)
+                    test.assert_eq(want, 32)
+                _                                     => test.fail("wrong refusal")
+            test.assert_eq_str(e.message(), "x25519: a public key is 32 bytes, got 33")
+
+    test.case("a key pair from a short seed fails the same way")
+    match x25519.key_pair_from_random(filled(5, 1))
+        Ok(_)  => test.fail("5 bytes is not a scalar")
+        Err(e) => test.assert_eq_str(e.message(), "x25519: a secret key is 32 bytes, got 5")
+
+    test.case("the zero-secret refusal has words")
+    test.assert_eq_str(X25519SharedSecretIsZero.message(),
+        "x25519: the shared secret is all zero, the peer's public key is a low-order point")
+
+@test
+fn test_keys_are_copied() [io]
+    var seed = filled(32, 7)
+    match x25519.secret_key_from_bytes(seed)
+        Err(_) => test.fail("32 bytes")
+        Ok(k)  =>
+            test.case("writing to the caller's list does not change the key")
+            let before = hex_of(x25519.secret_key_bytes(k))
+            seed[3] = 99 as u8
+            test.assert_eq_str(hex_of(x25519.secret_key_bytes(k)), before)
+
+            test.case("writing to a list read back does not change the key")
+            var out = x25519.secret_key_bytes(k)
+            out[3] = 99 as u8
+            test.assert_eq_str(hex_of(x25519.secret_key_bytes(k)), before)
+
+    var u = filled(32, 3)
+    match x25519.public_key_from_bytes(u)
+        Err(_) => test.fail("32 bytes")
+        Ok(p)  =>
+            test.case("a public key is copied both ways")
+            u[0] = 9 as u8
+            test.assert_eq(x25519.public_key_bytes(p)[0] as Int, 3)
+            var out = x25519.public_key_bytes(p)
+            out[0] = 9 as u8
+            test.assert_eq(x25519.public_key_bytes(p)[0] as Int, 3)
+
+@test
+fn test_rfc7748_6_1_two_party_exchange() [io]
+    let a = secret("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    let b = secret("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    test.case("Alice's public key")
+    let pa = x25519.public_key_of(a)
+    test.assert_eq_str(hex_of(x25519.public_key_bytes(pa)),
+        "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    test.case("Bob's public key")
+    let pb = x25519.public_key_of(b)
+    test.assert_eq_str(hex_of(x25519.public_key_bytes(pb)),
+        "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+    let want = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+    test.case("both sides derive the RFC's shared secret")
+    match x25519.diffie_hellman(a, pb)
+        Err(_) => test.fail("a real peer key")
+        Ok(s)  => test.assert_eq_str(hex_of(s), want)
+    match x25519.diffie_hellman(b, pa)
+        Err(_) => test.fail("a real peer key")
+        Ok(s)  => test.assert_eq_str(hex_of(s), want)
+
+    test.case("a key pair carries the public half of its secret")
+    match x25519.key_pair_from_random(hx("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
+        Err(_) => test.fail("32 bytes")
+        Ok(kp) => test.assert_eq_str(hex_of(x25519.public_key_bytes(kp.public)),
+            "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+
+@test
+fn test_an_ordinary_key_is_not_low_order() [io]
+    test.case("the base point and a real public key")
+    test.assert(x25519.is_low_order(public("0900000000000000000000000000000000000000000000000000000000000000")) == false)
+    test.assert(x25519.is_low_order(public("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")) == false)

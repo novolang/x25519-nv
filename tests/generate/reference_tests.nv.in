@@ -1,0 +1,102 @@
+// x25519_reference_tests.nv — X25519 against two independent oracles.
+//
+// Every expected value was computed twice before it was written down:
+// by OpenSSL's X25519 (the Python `cryptography` package) and by a
+// transcription of RFC 7748 section 5's ladder over Python integers.
+// The generator refuses to write a row on which the two disagree. The
+// rows with an all-zero result are checked against the integer ladder
+// alone, because OpenSSL refuses to return them.
+//
+// Tables, each a flat list read three strings at a time:
+//
+//   product      scalar, u and k*u: RFC 7748 section 5.2's two vectors,
+//                30 random pairs, and ten u values at the edges of the
+//                encoding (0, 1, 2, 9, p-1, p, p+1, 2^255-1, and two
+//                with bit 255 set)
+//   low order    seven encodings of the points of order dividing 8,
+//                including the p, p+1 and p-1 spellings, against a
+//                random scalar: all produce 32 zero bytes
+//   base         20 random scalars, k*9 (the third string repeats the
+//                second to keep the stride)
+//
+// RFC 7748 section 6.1's whole exchange is in `x25519_rules_tests.nv`.
+// Run with `--isolate` for one verdict per `@test`.
+
+use std.test
+use std.list
+use x25519
+
+fn nibble(c: Int) -> Int
+    if c >= 48 and c <= 57
+        c - 48
+    else if c >= 97 and c <= 102
+        c - 97 + 10
+    else
+        0
+
+fn hx(s: Str) -> [u8]
+    var out: [u8] = []
+    for i in 0..str.len(s) / 2
+        let hi = nibble(str.byte_at_or(s, i * 2, 0))
+        let lo = nibble(str.byte_at_or(s, i * 2 + 1, 0))
+        out = list.append(out, [(hi * 16 + lo) as u8])
+    out
+
+fn digit(v: Int) -> Str
+    if v < 10
+        str.from_int(v)
+    else
+        list.get(["a", "b", "c", "d", "e", "f"], v - 10)
+
+fn hex_of(b: [u8]) -> Str
+    var out = ""
+    for x in b
+        let v = x as Int
+        out = out + digit(v / 16) + digit(v % 16)
+    out
+
+fn secret(h: Str) -> X25519SecretKey
+    match x25519.secret_key_from_bytes(hx(h))
+        Ok(k)  => k
+        Err(_) => core.panic.panic("a 32-byte scalar was refused")
+
+fn public(h: Str) -> X25519PublicKey
+    match x25519.public_key_from_bytes(hx(h))
+        Ok(k)  => k
+        Err(_) => core.panic.panic("a 32-byte u was refused")
+
+@test
+fn test_scalar_mult_against_both_oracles() [io]
+    let t = product_table()
+    let n = list.len(t) / 3
+    test.case("${n} products k*u")
+    for r in 0..n
+        let got = x25519.scalar_mult(secret(t[3 * r]), public(t[3 * r + 1]))
+        test.assert_eq_str(hex_of(got), t[3 * r + 2])
+
+@test
+fn test_low_order_points_give_zero_and_dh_refuses() [io]
+    let t = low_order_table()
+    let n = list.len(t) / 3
+    test.case("${n} low-order encodings")
+    for r in 0..n
+        let k = secret(t[3 * r])
+        let u = public(t[3 * r + 1])
+        test.assert_eq_str(hex_of(x25519.scalar_mult(k, u)), t[3 * r + 2])
+        test.assert(x25519.is_low_order(u))
+        match x25519.diffie_hellman(k, u)
+            Ok(_)  => test.fail("an all-zero secret must be refused")
+            Err(e) =>
+                match e
+                    X25519SharedSecretIsZero => test.assert(true)
+                    _                        => test.fail("wrong refusal")
+
+@test
+fn test_public_keys_from_the_base_point() [io]
+    let t = base_table()
+    let n = list.len(t) / 3
+    test.case("${n} public keys")
+    for r in 0..n
+        let k = secret(t[3 * r])
+        test.assert_eq_str(hex_of(x25519.scalar_mult_base(k)), t[3 * r + 1])
+        test.assert_eq_str(hex_of(x25519.public_key_bytes(x25519.public_key_of(k))), t[3 * r + 1])

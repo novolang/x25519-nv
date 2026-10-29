@@ -1,10 +1,6 @@
 // x25519.nv — the Diffie-Hellman half of Curve25519, and the two
 // rules an implementation of it must state out loud.
 //
-// Every body is a `todo()`.  The signatures and the effect rows are
-// the design and the compiler checks them as claims; see the README
-// for the stamp and for what is deliberately absent.
-//
 // THE FUNCTION.  RFC 7748 §5 defines X25519 as a scalar multiplication
 // on the Montgomery curve `v² = u³ + 486662·u² + u` over
 // GF(2²⁵⁵ − 19), computed by a ladder that carries only the `u`
@@ -34,10 +30,58 @@
 // BYTES ARE `[u8]`, matching p256-nv and ed25519-nv, so the three
 // curve packages have one shape between them.
 
-// `fe25519` — ed25519-nv's field and its scalar clamping — is this
-// package's whole dependency and is named in the manifest, but no line
-// here calls it yet: every body is a `todo()`, and an import nothing
-// uses is a warning.  The `use` arrives with the first body.
+use std.list
+use fe25519
+
+// True when every byte of `b` is zero.  The fold never stops early, so
+// the work does not depend on where a nonzero byte sits.
+fn all_zero(b: [u8]) -> Bool
+    var acc = 0
+    for x in b
+        acc = acc | x as Int
+    acc == 0
+
+// The Montgomery ladder of RFC 7748 section 5.
+//
+// `k` is a clamped 32-byte scalar and `u` a 32-byte coordinate whose
+// bit 255 `fe25519.from_bytes` ignores.  255 steps, each one a
+// constant-time swap and a differential add-and-double on the
+// projective pair `(x : z)`.  `a24` is `(486662 - 2) / 4 = 121665`.
+fn ladder(k: [u8], u: [u8]) -> [u8]
+    let x1 = fe25519.from_bytes(u)
+    var x2 = fe25519.one()
+    var z2 = fe25519.zero()
+    var x3 = x1
+    var z3 = fe25519.one()
+    var swap = 0
+    var t = 254
+    while t >= 0
+        let kt = (k[t / 8] as Int >>> (t % 8)) & 1
+        swap = swap ^ kt
+        let px = fe25519.cswap(x2, x3, swap)
+        x2 = px.a
+        x3 = px.b
+        let pz = fe25519.cswap(z2, z3, swap)
+        z2 = pz.a
+        z3 = pz.b
+        swap = kt
+        let a = fe25519.add(x2, z2)
+        let aa = fe25519.sq(a)
+        let b = fe25519.sub(x2, z2)
+        let bb = fe25519.sq(b)
+        let e = fe25519.sub(aa, bb)
+        let c = fe25519.add(x3, z3)
+        let d = fe25519.sub(x3, z3)
+        let da = fe25519.mul(d, a)
+        let cb = fe25519.mul(c, b)
+        x3 = fe25519.sq(fe25519.add(da, cb))
+        z3 = fe25519.mul(x1, fe25519.sq(fe25519.sub(da, cb)))
+        x2 = fe25519.mul(aa, bb)
+        z2 = fe25519.mul(e, fe25519.add(aa, fe25519.mul_small(e, 121665)))
+        t = t - 1
+    let px = fe25519.cswap(x2, x3, swap)
+    let pz = fe25519.cswap(z2, z3, swap)
+    fe25519.to_bytes(fe25519.mul(px.a, fe25519.invert(pz.a)))
 
 // The width of a secret scalar, in bytes.
 pub const X25519_SECRET_KEY_BYTES = 32
@@ -113,7 +157,10 @@ pub enum X25519Error
 // `Result<_, Str>`.
 impl Error for X25519Error
     fn message(self) -> Str
-        todo("x25519-nv.x25519.X25519Error.message")
+        match self
+            X25519SecretKeyLengthWrong(got, want) => "x25519: a secret key is ${want} bytes, got ${got}"
+            X25519PublicKeyLengthWrong(got, want) => "x25519: a public key is ${want} bytes, got ${got}"
+            X25519SharedSecretIsZero              => "x25519: the shared secret is all zero, the peer's public key is a low-order point"
 
 // Read a secret scalar from 32 bytes the CALLER supplies, clamping it.
 //
@@ -143,7 +190,11 @@ impl Error for X25519Error
 //         Err(_) => println("refused")
 // ```
 pub fn secret_key_from_bytes(random_bytes: [u8]) -> Result<X25519SecretKey, X25519Error> []
-    todo("x25519-nv.x25519.secret_key_from_bytes")
+    let n = list.len(random_bytes)
+    if n != 32
+        Err(X25519SecretKeyLengthWrong(n, 32))
+    else
+        Ok(X25519SecretKey { scalar: fe25519.clamp_scalar(random_bytes) })
 
 // The 32 bytes of a secret scalar, **as clamped**.
 //
@@ -157,7 +208,7 @@ pub fn secret_key_from_bytes(random_bytes: [u8]) -> Result<X25519SecretKey, X255
 // It is the one function here that hands out secret key material, and
 // it exists because persisting a key is a real thing to want.
 pub fn secret_key_bytes(k: X25519SecretKey) -> [u8] []
-    todo("x25519-nv.x25519.secret_key_bytes")
+    list.clone(k.scalar)
 
 // Read a peer's public key from 32 little-endian bytes.
 //
@@ -168,11 +219,15 @@ pub fn secret_key_bytes(k: X25519SecretKey) -> [u8] []
 // hazard and `diffie_hellman` refuses their result rather than
 // enumerating them here.
 pub fn public_key_from_bytes(u: [u8]) -> Result<X25519PublicKey, X25519Error> []
-    todo("x25519-nv.x25519.public_key_from_bytes")
+    let n = list.len(u)
+    if n != 32
+        Err(X25519PublicKeyLengthWrong(n, 32))
+    else
+        Ok(X25519PublicKey { u: list.clone(u) })
 
 // The 32 bytes of a public key, as they go on the wire.
 pub fn public_key_bytes(k: X25519PublicKey) -> [u8] []
-    todo("x25519-nv.x25519.public_key_bytes")
+    list.clone(k.u)
 
 // Derive the public half of a key pair from a secret scalar.
 //
@@ -181,7 +236,7 @@ pub fn public_key_bytes(k: X25519PublicKey) -> [u8] []
 // low-order point and a clamped scalar is never zero modulo the group
 // order — so it is not a `Result`.
 pub fn public_key_of(k: X25519SecretKey) -> X25519PublicKey []
-    todo("x25519-nv.x25519.public_key_of")
+    X25519PublicKey { u: scalar_mult_base(k) }
 
 // Build a key pair from 32 random bytes the caller supplies.
 //
@@ -201,7 +256,9 @@ pub fn public_key_of(k: X25519SecretKey) -> X25519PublicKey []
 //         Err(_) => println("refused")
 // ```
 pub fn key_pair_from_random(random_bytes: [u8]) -> Result<X25519KeyPair, X25519Error> []
-    todo("x25519-nv.x25519.key_pair_from_random")
+    match secret_key_from_bytes(random_bytes)
+        Err(e) => Err(e)
+        Ok(sk) => Ok(X25519KeyPair { public: public_key_of(sk), secret: sk })
 
 // The raw scalar multiplication: `k · u`, as RFC 7748 §5 defines it.
 //
@@ -216,14 +273,15 @@ pub fn key_pair_from_random(random_bytes: [u8]) -> Result<X25519KeyPair, X25519E
 // protocol that has its own contributory-behaviour rule.  For a key
 // exchange, call `diffie_hellman`.
 pub fn scalar_mult(k: X25519SecretKey, peer: X25519PublicKey) -> [u8] []
-    todo("x25519-nv.x25519.scalar_mult")
+    ladder(k.scalar, peer.u)
 
 // `k · 9`: the scalar multiplication against the curve's base point.
 //
 // The same ladder with `u = 9`, which RFC 7748 §4.1 fixes as the base
 // point.  `public_key_of` is this with the result wrapped in a type.
 pub fn scalar_mult_base(k: X25519SecretKey) -> [u8] []
-    todo("x25519-nv.x25519.scalar_mult_base")
+    var nine: [u8] = [9 as u8]
+    ladder(k.scalar, nine)
 
 // The Diffie-Hellman shared secret between `k` and `peer`.
 //
@@ -270,7 +328,11 @@ pub fn scalar_mult_base(k: X25519SecretKey) -> [u8] []
 //                 Err(_) => println("a low-order peer key")
 // ```
 pub fn diffie_hellman(k: X25519SecretKey, peer: X25519PublicKey) -> Result<[u8], X25519Error> []
-    todo("x25519-nv.x25519.diffie_hellman")
+    let out = ladder(k.scalar, peer.u)
+    if all_zero(out)
+        Err(X25519SharedSecretIsZero)
+    else
+        Ok(out)
 
 // Is `u` one of the points whose exchange yields the all-zero secret?
 //
@@ -287,4 +349,12 @@ pub fn diffie_hellman(k: X25519SecretKey, peer: X25519PublicKey) -> Result<[u8],
 // the primary route, because it catches every case without a table and
 // a table is a thing that can be missing an entry.
 pub fn is_low_order(u: X25519PublicKey) -> Bool []
-    todo("x25519-nv.x25519.is_low_order")
+    // Multiplying by a clamped scalar sends a low-order point to zero.
+    // The scalar is 8 times an odd number, and every low-order point
+    // has an order dividing 8, so the ladder answers zero for exactly
+    // the encodings this function is asked about.
+    var s: [u8] = []
+    for _i in 0..32
+        list.push(s, 0 as u8)
+    s[0] = 8 as u8
+    all_zero(ladder(fe25519.clamp_scalar(s), u.u))
