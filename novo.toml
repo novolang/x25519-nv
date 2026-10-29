@@ -37,4 +37,4 @@ novo        = ">= 0.22.0"
 # A path while ed25519-nv 0.1.0 is not on the registry.  It becomes
 # `ed25519-nv = "^0.1"` at publish: `novo pkg publish` refuses the path
 # form, and the dependency is published first.
-ed25519-nv = { path = "../ed25519-nv" }
+ed25519-nv = "^0.1.0"

@@ -8,5 +8,8 @@ version = "0.1.7"
 hash = "c379e61661ab8e15a2058253f86c6f86d31b697ff1c0f060c176ea30dd45c4c5"
 
 [ed25519-nv]
-source = "path"
-path = "../ed25519-nv"
+source = "registry"
+url = "https://registry.novo-lang.org"
+req = "^0.1.0"
+version = "0.1.0"
+hash = "0c312b01503e9355d57e342c6deea63233bf1031a6408fc67e47b51760028621"
